@@ -1,97 +1,186 @@
 /**
- * OS Practical Manual - Code Execution Service
- * 
- * Secure execution engine for C++ and Bash scripts using real Linux sandboxes.
- * Uses Piston API (public, no key required) with Judge0 CE fallback.
- * Strictly adheres to rule: Never pretend or fake execution results when offline or failing.
+ * OS Practical Manual - Frontend Code Execution Client
+ *
+ * Calls the secure Node.js/Express backend (/api/execute) which routes:
+ * - Standard C++ & simulations  -> Judge0 C++ Compiler (with isolated Linux fallback)
+ * - Linux syscalls (fork/exec/wait/pipe/getpid/getppid/exit) -> Isolated Linux kernel environment
+ * - Bash shell scripts          -> Isolated Linux shell execution environment
+ *
+ * SECURITY: No secret API keys are stored or sent from the browser.
+ * Never fakes or substitutes sample output for failed executions.
  */
 
-const PISTON_ENDPOINT = 'https://emkc.org/api/v2/piston/execute';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+const EXECUTE_ENDPOINT = `${API_BASE_URL}/api/execute`;
 
-export async function executeCode({ code, language = 'cpp', stdin = '' }) {
+const PRACTICAL_EXECUTION_TYPES = {
+  1: 'linux-syscall',
+  2: 'linux-syscall',
+  3: 'linux-syscall',
+  4: 'linux-syscall',
+  5: 'linux-syscall',
+  6: 'cpp-standard',
+  7: 'cpp-standard',
+  8: 'cpp-standard',
+  9: 'cpp-simulation',
+  10: 'cpp-simulation',
+  11: 'cpp-simulation',
+  12: 'cpp-simulation',
+  13: 'cpp-simulation',
+  14: 'linux-syscall',
+  15: 'cpp-simulation',
+  16: 'cpp-simulation',
+  17: 'cpp-simulation',
+  18: 'cpp-simulation',
+  19: 'cpp-standard',
+  20: 'bash-script',
+  21: 'bash-script',
+  22: 'bash-script',
+  23: 'bash-script',
+  24: 'cpp-simulation',
+};
+
+const LINUX_SYSCALL_REGEX =
+  /(#\s*include\s*<\s*(unistd|sys\/wait|sys\/types|sys\/ipc|sys\/shm|sys\/msg|pthread|fcntl)\.h\s*>|\b(fork|execl[pe]?|execv[pe]?|getpid|getppid|waitpid|wait|pipe|mkfifo|sleep)\s*\()/;
+
+function stripCommentsAndStrings(code = '') {
+  return code
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/\/\/.*$/gm, ' ')
+    .replace(/"(?:\\.|[^"\\])*"/g, '""');
+}
+
+export function getExecutionEnvironment(practical, code = '') {
+  const lang = (practical?.language || 'cpp').toLowerCase();
+
+  if (lang === 'bash' || lang === 'sh') {
+    return {
+      executionType: 'bash-script',
+      label: 'Linux Shell (Bash)',
+      loadingMessage: 'Running Bash script in isolated Linux shell...',
+    };
+  }
+
+  if (LINUX_SYSCALL_REGEX.test(stripCommentsAndStrings(code))) {
+    return {
+      executionType: 'linux-syscall',
+      label: 'Linux System Environment (POSIX)',
+      loadingMessage: 'Compiling & executing Linux system calls in isolated Linux sandbox...',
+    };
+  }
+
+  const mapped = PRACTICAL_EXECUTION_TYPES[practical?.id];
+  if (mapped === 'linux-syscall') {
+    return {
+      executionType: 'linux-syscall',
+      label: 'Linux System Environment (POSIX)',
+      loadingMessage: 'Compiling & executing Linux system calls in isolated Linux sandbox...',
+    };
+  }
+
+  if (mapped === 'cpp-simulation') {
+    return {
+      executionType: 'cpp-simulation',
+      label: 'Judge0 C++ Compiler (Simulation)',
+      loadingMessage: 'Compiling & running C++ simulation...',
+    };
+  }
+
+  return {
+    executionType: 'cpp-standard',
+    label: 'Judge0 C++ Compiler',
+    loadingMessage: 'Compiling & running C++ program...',
+  };
+}
+
+export async function executeCode({
+  code,
+  language = 'cpp',
+  stdin = '',
+  practicalId = null,
+  executionType = null,
+}) {
   const startTime = performance.now();
-  
-  // Map internal language identifiers to Piston / Judge0 formats
-  const pistonLang = language === 'bash' || language === 'sh' ? 'bash' : 'cpp';
-  const pistonVersion = pistonLang === 'bash' ? '5.2.0' : '10.2.0';
-  const fileName = pistonLang === 'bash' ? 'script.sh' : 'main.cpp';
 
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 18000); // 18s timeout
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
 
-    const response = await fetch(PISTON_ENDPOINT, {
+    const response = await fetch(EXECUTE_ENDPOINT, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        language: pistonLang,
-        version: pistonVersion,
-        files: [
-          {
-            name: fileName,
-            content: code,
-          },
-        ],
+        code,
+        language,
         stdin: stdin || '',
-        args: [],
-        compile_timeout: 10000,
-        run_timeout: 5000,
+        practicalId,
+        executionType,
       }),
       signal: controller.signal,
     });
 
     clearTimeout(timeoutId);
 
-    if (!response.ok) {
-      throw new Error(`Execution server responded with status: ${response.status}`);
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      throw new Error(
+        `Execution backend returned HTTP ${response.status} (unexpected non-JSON response). Make sure the backend server is running with "npm run server".`
+      );
     }
 
     const data = await response.json();
-    const endTime = performance.now();
-    const executionDuration = Math.round(endTime - startTime);
-
-    // Parse Piston response
-    const compile = data.compile || {};
-    const run = data.run || {};
-
-    const stdout = run.stdout || '';
-    const stderr = (compile.stderr || '') + (run.stderr || '');
-    const exitCode = typeof run.code === 'number' ? run.code : (compile.code || 0);
-    const signal = run.signal || null;
-
-    const hasCompileError = !!(compile.stderr && compile.code !== 0);
-    const hasRuntimeError = !!(run.stderr && run.code !== 0);
+    const clientDurationMs = Math.round(performance.now() - startTime);
 
     return {
-      success: exitCode === 0 && !hasCompileError,
-      stdout,
-      stderr,
-      exitCode,
-      signal,
-      hasCompileError,
-      hasRuntimeError,
-      durationMs: executionDuration,
-      isRealExecution: true,
-      engine: `Piston Linux (${pistonLang.toUpperCase()} ${data.version || ''})`,
+      success: Boolean(data.success),
+      isRealExecution: Boolean(data.isRealExecution),
+      isConfigError: Boolean(data.isConfigError),
+      isOfflineOrNetworkError: Boolean(data.isOfflineOrNetworkError),
+      errorType: data.errorType || null,
+      stdout: data.stdout || '',
+      compileOutput: data.compileOutput || '',
+      runtimeError: data.runtimeError || '',
+      stderr: data.stderr || '',
+      exitCode: typeof data.exitCode === 'number' ? data.exitCode : -1,
+      signal: data.signal || null,
+      hasCompileError: Boolean(data.hasCompileError),
+      hasRuntimeError: Boolean(data.hasRuntimeError),
+      durationMs: typeof data.durationMs === 'number' ? data.durationMs : clientDurationMs,
+      executionType: data.executionType || executionType || 'cpp-standard',
+      environmentLabel: data.environmentLabel || '',
+      provider: data.provider || 'unknown',
+      engine: data.engine || 'Execution Backend',
+      notice: data.notice || null,
+      statusDescription: data.statusDescription || null,
     };
   } catch (error) {
-    const endTime = performance.now();
-    const executionDuration = Math.round(endTime - startTime);
+    const durationMs = Math.round(performance.now() - startTime);
     const isTimeout = error.name === 'AbortError';
 
     return {
       success: false,
       isRealExecution: false,
+      isConfigError: false,
       isOfflineOrNetworkError: true,
+      errorType: isTimeout ? 'timeout' : 'network',
       stdout: '',
-      stderr: isTimeout 
-        ? 'Execution timed out (exceeded 18 seconds). The program might have an infinite loop or required more CPU time.'
-        : `Network / Compiler API Error: ${error.message || 'Unable to connect to remote Linux execution environment.'}\n\nPlease check your internet connection. As per security requirements, native C++ and Linux system calls (fork, exec, pipes) are not faked or run directly in the web browser. Please review the verified Sample Output provided in the practical manual below.`,
+      compileOutput: '',
+      runtimeError: '',
+      stderr: isTimeout
+        ? 'Execution request timed out after 30 seconds. The program may contain an infinite loop or the compiler server is overloaded.'
+        : `Unable to connect to the execution backend server (${error.message}).\n\n` +
+          'Start the backend server in a separate terminal with:\n  npm run server\n\n' +
+          'Then click "Run Practical" again.',
       exitCode: isTimeout ? 124 : -1,
-      durationMs: executionDuration,
-      engine: 'Linux Remote Sandbox (Unreachable)',
+      signal: null,
+      hasCompileError: false,
+      hasRuntimeError: false,
+      durationMs,
+      executionType: executionType || (language === 'bash' ? 'bash-script' : 'cpp-standard'),
+      provider: 'none',
+      engine: 'Execution Backend (Unreachable)',
     };
   }
 }

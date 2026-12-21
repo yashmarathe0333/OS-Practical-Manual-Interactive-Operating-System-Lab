@@ -1330,7 +1330,7 @@ int main() {
 
     cout << "\\n----------------------------------------------------------" << endl;
     if (safeSequence.size() == n) {
-        cout << "[RESULT]: System is currently in a SAFE STATE! \\o/" << endl;
+        cout << "[RESULT]: System is currently in a SAFE STATE! \\\\o/" << endl;
         cout << "Safe Execution Sequence: < ";
         for (size_t i = 0; i < safeSequence.size(); i++) {
             cout << "P" << safeSequence[i] << (i + 1 < safeSequence.size() ? " -> " : " ");

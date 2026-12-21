@@ -1,13 +1,35 @@
-import React, { useState } from 'react';
-import { Terminal, CheckCircle2, AlertTriangle, XCircle, Clock, Cpu, Trash2, BookOpen, ShieldCheck } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Terminal, CheckCircle2, AlertTriangle, XCircle, Clock, Trash2, BookOpen, ShieldCheck, Settings } from 'lucide-react';
 
 export default function OutputTerminal({
   outputResult,
   sampleOutput,
   isRunning,
+  loadingMessage,
+  environmentLabel,
   onClear
 }) {
   const [activeTab, setActiveTab] = useState('live'); // 'live' or 'sample'
+
+  // Switch to Live Execution tab automatically when a run starts or finishes
+  useEffect(() => {
+    if (isRunning) {
+      setActiveTab('live');
+    }
+  }, [isRunning]);
+
+  const hasCompileError = Boolean(outputResult?.hasCompileError && (outputResult?.compileOutput || outputResult?.stderr));
+  const hasRuntimeError = Boolean(outputResult?.hasRuntimeError && (outputResult?.runtimeError || outputResult?.stderr));
+  const hasConfigOrNetworkError = Boolean(
+    outputResult && !outputResult.isRealExecution && (outputResult.isConfigError || outputResult.isOfflineOrNetworkError || outputResult.stderr)
+  );
+  const hasEmptySuccess = Boolean(
+    outputResult?.isRealExecution &&
+    !hasCompileError &&
+    !hasRuntimeError &&
+    !outputResult?.stdout &&
+    !outputResult?.runtimeError
+  );
 
   return (
     <div className="border border-slate-800 rounded-xl overflow-hidden bg-slate-950 shadow-2xl flex flex-col mt-4">
@@ -71,22 +93,29 @@ export default function OutputTerminal({
             {isRunning ? (
               <div className="flex items-center gap-3 text-blue-400 py-6 justify-center">
                 <span className="terminal-cursor" />
-                <span className="animate-pulse">Compiling & executing in remote Linux sandbox...</span>
+                <span className="animate-pulse">
+                  {loadingMessage || 'Compiling & executing in isolated environment...'}
+                </span>
               </div>
             ) : outputResult ? (
               <div>
                 {/* Meta Header */}
-                <div className="flex flex-wrap items-center justify-between pb-3 mb-3 border-b border-slate-800/80 text-[11px] text-slate-400">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between pb-3 mb-3 border-b border-slate-800/80 text-[11px] text-slate-400 gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {outputResult.isRealExecution ? (
                       <span className="flex items-center gap-1 text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
                         <ShieldCheck className="w-3.5 h-3.5" />
-                        Real Linux Execution
+                        Real Execution
+                      </span>
+                    ) : outputResult.isConfigError ? (
+                      <span className="flex items-center gap-1 text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+                        <Settings className="w-3.5 h-3.5" />
+                        Configuration Required
                       </span>
                     ) : (
-                      <span className="flex items-center gap-1 text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+                      <span className="flex items-center gap-1 text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded border border-rose-500/20">
                         <AlertTriangle className="w-3.5 h-3.5" />
-                        Network / Sandbox Notice
+                        Execution Service Error
                       </span>
                     )}
                     <span className="text-slate-500">|</span>
@@ -99,7 +128,7 @@ export default function OutputTerminal({
                       {outputResult.durationMs} ms
                     </span>
                     <span className={`px-2 py-0.5 rounded font-mono ${
-                      outputResult.exitCode === 0
+                      outputResult.exitCode === 0 && outputResult.isRealExecution
                         ? 'bg-emerald-500/10 text-emerald-400'
                         : 'bg-rose-500/10 text-rose-400'
                     }`}>
@@ -108,6 +137,24 @@ export default function OutputTerminal({
                   </div>
                 </div>
 
+                {/* Optional Fallback Info Notice */}
+                {outputResult.notice && (
+                  <div className="mb-3 px-3 py-1.5 rounded-lg bg-blue-950/40 border border-blue-800/50 text-blue-300 text-[11px]">
+                    {outputResult.notice}
+                  </div>
+                )}
+
+                {/* Compilation Error (shown separately) */}
+                {hasCompileError && (
+                  <div className="mb-2 p-3 rounded-lg bg-amber-950/30 border border-amber-800/60 text-amber-200 whitespace-pre-wrap leading-5">
+                    <div className="flex items-center gap-1.5 font-bold text-amber-400 mb-1">
+                      <XCircle className="w-4 h-4" />
+                      <span>Compilation Error</span>
+                    </div>
+                    {outputResult.compileOutput || outputResult.stderr}
+                  </div>
+                )}
+
                 {/* Standard Output */}
                 {outputResult.stdout && (
                   <pre className="text-emerald-300 whitespace-pre-wrap font-mono leading-5 mb-2">
@@ -115,21 +162,63 @@ export default function OutputTerminal({
                   </pre>
                 )}
 
-                {/* Errors (Compilation or Runtime or Offline explanation) */}
-                {outputResult.stderr && (
+                {/* Non-fatal Runtime Warnings / stderr when exit code is 0 */}
+                {outputResult.isRealExecution && !hasCompileError && !hasRuntimeError && outputResult.runtimeError && (
+                  <div className="mt-2 p-3 rounded-lg bg-amber-950/20 border border-amber-900/40 text-amber-200 whitespace-pre-wrap leading-5">
+                    <div className="flex items-center gap-1.5 font-bold text-amber-400 mb-1">
+                      <AlertTriangle className="w-4 h-4" />
+                      <span>Standard Error (stderr)</span>
+                    </div>
+                    {outputResult.runtimeError}
+                  </div>
+                )}
+
+                {/* Runtime Error (shown separately) */}
+                {hasRuntimeError && (
                   <div className="mt-2 p-3 rounded-lg bg-rose-950/30 border border-rose-900/50 text-rose-300 whitespace-pre-wrap leading-5">
                     <div className="flex items-center gap-1.5 font-bold text-rose-400 mb-1">
                       <XCircle className="w-4 h-4" />
-                      <span>{outputResult.hasCompileError ? 'Compilation Error' : outputResult.isOfflineOrNetworkError ? 'Execution Limit / Notice' : 'Runtime Error'}</span>
+                      <span>
+                        {outputResult.errorType === 'timeout' ? 'Execution Timed Out' : 'Runtime Error'}
+                      </span>
+                    </div>
+                    {outputResult.runtimeError || outputResult.stderr}
+                  </div>
+                )}
+
+                {/* Configuration / Auth / Network Errors (shown honestly, never faked) */}
+                {hasConfigOrNetworkError && (
+                  <div className="mt-2 p-3 rounded-lg bg-rose-950/30 border border-rose-900/50 text-rose-300 whitespace-pre-wrap leading-5">
+                    <div className="flex items-center gap-1.5 font-bold text-rose-400 mb-1">
+                      <AlertTriangle className="w-4 h-4" />
+                      <span>
+                        {outputResult.isConfigError
+                          ? 'API Configuration / Authentication Error'
+                          : outputResult.errorType === 'timeout'
+                            ? 'Execution Timeout'
+                            : outputResult.errorType === 'validation'
+                              ? 'Invalid Request'
+                              : outputResult.errorType === 'rate-limit'
+                                ? 'Rate Limit Reached'
+                                : 'Network / Execution Service Error'}
+                      </span>
                     </div>
                     {outputResult.stderr}
+                  </div>
+                )}
+
+                {/* Real execution succeeded with no output */}
+                {hasEmptySuccess && (
+                  <div className="flex items-center gap-2 text-slate-400 py-2 text-[11px]">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    <span>Program executed successfully with no output (exit code 0).</span>
                   </div>
                 )}
               </div>
             ) : (
               <div className="text-slate-500 py-8 text-center flex flex-col items-center justify-center gap-2">
                 <Terminal className="w-8 h-8 text-slate-700" />
-                <p>Click <strong className="text-emerald-400 font-semibold">"Run Practical"</strong> above to compile and execute this program in the Linux sandbox.</p>
+                <p>Click <strong className="text-emerald-400 font-semibold">"Run Practical"</strong> above to compile and execute this program in {environmentLabel ? `the ${environmentLabel}` : 'the execution sandbox'}.</p>
                 <p className="text-[11px] text-slate-600">
                   Or switch to the <span className="text-blue-400">"Verified Lab Sample"</span> tab above to view the expected standard output.
                 </p>
@@ -157,7 +246,7 @@ export default function OutputTerminal({
 
       {/* Terminal Footer */}
       <div className="px-4 py-2 bg-slate-900 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
-        <span>Bash / g++ Linux Runtime</span>
+        <span>{environmentLabel || 'Bash / g++ Linux Runtime'}</span>
         <span>Secure Sandbox Environment</span>
       </div>
     </div>

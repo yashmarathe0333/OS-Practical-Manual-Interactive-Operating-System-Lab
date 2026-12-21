@@ -7,7 +7,7 @@ import {
 import CodeEditor from './CodeEditor';
 import OutputTerminal from './OutputTerminal';
 import FlowchartViewer from './FlowchartViewer';
-import { executeCode } from '../utils/codeRunner';
+import { executeCode, getExecutionEnvironment } from '../utils/codeRunner';
 import { getSavedCode, saveCode, resetCode } from '../utils/storage';
 
 export default function PracticalContent({
@@ -47,6 +47,8 @@ export default function PracticalContent({
     setCurrentCode(practical.code);
   };
 
+  const execEnv = getExecutionEnvironment(practical, currentCode);
+
   // Run code handler
   const handleRun = async () => {
     setIsRunning(true);
@@ -54,14 +56,20 @@ export default function PracticalContent({
       const res = await executeCode({
         code: currentCode,
         language: practical.language,
-        stdin: stdin
+        stdin: stdin,
+        practicalId: practical.id,
+        executionType: execEnv.executionType
       });
       setOutputResult(res);
     } catch (e) {
       setOutputResult({
         success: false,
         isRealExecution: false,
+        isOfflineOrNetworkError: true,
+        errorType: 'network',
         stdout: '',
+        compileOutput: '',
+        runtimeError: '',
         stderr: `Execution error: ${e.message}`,
         exitCode: -1,
         durationMs: 0,
@@ -308,6 +316,8 @@ export default function PracticalContent({
             outputResult={outputResult}
             sampleOutput={practical.sampleOutput}
             isRunning={isRunning}
+            loadingMessage={execEnv.loadingMessage}
+            environmentLabel={execEnv.label}
             onClear={() => setOutputResult(null)}
           />
         </div>
