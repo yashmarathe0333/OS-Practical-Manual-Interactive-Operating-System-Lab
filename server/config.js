@@ -12,12 +12,31 @@ function toBool(value, fallback = true) {
   return !['false', '0', 'no', 'off'].includes(value.trim().toLowerCase());
 }
 
+function normalizeOrigin(origin = '') {
+  return origin.trim().replace(/\/+$/, '');
+}
+
+const DEFAULT_DEV_ORIGINS = [
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:4173',
+];
+
+const configuredOrigins = (process.env.CORS_ORIGINS || '')
+  .split(',')
+  .map(normalizeOrigin)
+  .filter(Boolean);
+
+const frontendUrl = normalizeOrigin(process.env.FRONTEND_URL || '');
+if (frontendUrl && !configuredOrigins.includes(frontendUrl)) {
+  configuredOrigins.push(frontendUrl);
+}
+
 export const config = {
+  host: (process.env.HOST || '0.0.0.0').trim(),
   port: toInt(process.env.PORT, 5000),
-  corsOrigins: (process.env.CORS_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean),
+  corsOrigins: configuredOrigins.length > 0 ? configuredOrigins : DEFAULT_DEV_ORIGINS,
+  allowVercelPreviews: toBool(process.env.CORS_ALLOW_VERCEL_PREVIEWS, false),
 
   judge0: {
     apiUrl: (process.env.JUDGE0_API_URL || 'https://ce.judge0.com').replace(/\/+$/, ''),

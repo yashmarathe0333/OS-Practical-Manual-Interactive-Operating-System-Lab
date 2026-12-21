@@ -10,8 +10,11 @@
  * Never fakes or substitutes sample output for failed executions.
  */
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
-const EXECUTE_ENDPOINT = `${API_BASE_URL}/api/execute`;
+const RAW_API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').trim();
+const API_BASE_URL = RAW_API_BASE_URL.replace(/\/+$/, '').replace(/\/api$/i, '');
+const EXECUTE_ENDPOINT = API_BASE_URL ? `${API_BASE_URL}/api/execute` : '/api/execute';
+const IS_PRODUCTION = Boolean(import.meta.env.PROD);
+const IS_MISSING_PROD_API_URL = IS_PRODUCTION && !API_BASE_URL;
 
 const PRACTICAL_EXECUTION_TYPES = {
   1: 'linux-syscall',
@@ -102,6 +105,31 @@ export async function executeCode({
 }) {
   const startTime = performance.now();
 
+  if (IS_MISSING_PROD_API_URL) {
+    return {
+      success: false,
+      isRealExecution: false,
+      isConfigError: true,
+      isOfflineOrNetworkError: false,
+      errorType: 'config',
+      stdout: '',
+      compileOutput: '',
+      runtimeError: '',
+      stderr:
+        'Backend API URL is not configured for production.\n\n' +
+        'Set VITE_API_BASE_URL in your Vercel Project Environment Variables to your Render backend URL ' +
+        '(for example: https://your-backend.onrender.com), then redeploy the frontend.',
+      exitCode: -1,
+      signal: null,
+      hasCompileError: false,
+      hasRuntimeError: false,
+      durationMs: Math.round(performance.now() - startTime),
+      executionType: executionType || (language === 'bash' ? 'bash-script' : 'cpp-standard'),
+      provider: 'none',
+      engine: 'Frontend Config (Missing VITE_API_BASE_URL)',
+    };
+  }
+
   try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 30000);
@@ -126,7 +154,9 @@ export async function executeCode({
     const contentType = response.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
       throw new Error(
-        `Execution backend returned HTTP ${response.status} (unexpected non-JSON response). Make sure the backend server is running with "npm run server".`
+        IS_PRODUCTION
+          ? `Execution backend returned HTTP ${response.status} (unexpected non-JSON response). Verify VITE_API_BASE_URL points to your deployed Render backend.`
+          : `Execution backend returned HTTP ${response.status} (unexpected non-JSON response). Make sure the backend server is running with "npm run server".`
       );
     }
 
@@ -170,9 +200,13 @@ export async function executeCode({
       runtimeError: '',
       stderr: isTimeout
         ? 'Execution request timed out after 30 seconds. The program may contain an infinite loop or the compiler server is overloaded.'
-        : `Unable to connect to the execution backend server (${error.message}).\n\n` +
-          'Start the backend server in a separate terminal with:\n  npm run server\n\n' +
-          'Then click "Run Practical" again.',
+        : IS_PRODUCTION
+          ? `Unable to connect to the execution backend server (${error.message}).\n\n` +
+            'The backend service may be waking up (Render cold start), or VITE_API_BASE_URL / CORS_ORIGINS may need verification.\n' +
+            'Wait a few seconds and click "Run Practical" again.'
+          : `Unable to connect to the execution backend server (${error.message}).\n\n` +
+            'Start the backend server in a separate terminal with:\n  npm run server\n\n' +
+            'Then click "Run Practical" again.',
       exitCode: isTimeout ? 124 : -1,
       signal: null,
       hasCompileError: false,

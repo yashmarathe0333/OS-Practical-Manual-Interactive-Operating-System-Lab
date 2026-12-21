@@ -12,6 +12,9 @@ import {
 
 const app = express();
 
+// Trust first reverse proxy hop (required on Render for accurate rate-limit IPs)
+app.set('trust proxy', 1);
+
 // Security headers
 app.disable('x-powered-by');
 app.use((req, res, next) => {
@@ -21,17 +24,28 @@ app.use((req, res, next) => {
   next();
 });
 
-// CORS restriction
+// CORS restriction (exact allowlist from CORS_ORIGINS / FRONTEND_URL, plus optional Vercel previews)
+const VERCEL_PREVIEW_REGEX = /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.vercel\.app$/i;
+
+function isOriginAllowed(origin) {
+  if (!origin) return true;
+  const normalized = origin.trim().replace(/\/+$/, '');
+  if (config.corsOrigins.includes(normalized)) return true;
+  if (config.allowVercelPreviews && VERCEL_PREVIEW_REGEX.test(normalized)) return true;
+  return false;
+}
+
 app.use(
   cors({
     origin(origin, callback) {
-      if (!origin || config.corsOrigins.includes(origin)) {
+      if (isOriginAllowed(origin)) {
         return callback(null, true);
       }
       return callback(new Error(`Origin ${origin} is not allowed by CORS policy.`));
     },
-    methods: ['GET', 'POST'],
+    methods: ['GET', 'POST', 'OPTIONS'],
     allowedHeaders: ['Content-Type'],
+    optionsSuccessStatus: 204,
   })
 );
 
@@ -271,9 +285,10 @@ app.use((err, _req, res, _next) => {
   });
 });
 
-app.listen(config.port, () => {
+app.listen(config.port, config.host, () => {
   const judge0 = getJudge0Status();
-  console.log(`[OS Lab Backend] Listening on http://localhost:${config.port}`);
+  console.log(`[OS Lab Backend] Listening on http://${config.host}:${config.port}`);
+  console.log(`[OS Lab Backend] Allowed CORS origins: ${config.corsOrigins.join(', ')}${config.allowVercelPreviews ? ' (+ Vercel previews)' : ''}`);
   console.log(`[OS Lab Backend] Judge0 endpoint: ${judge0.apiUrl} (mode: ${judge0.mode})`);
   console.log(`[OS Lab Backend] Linux runner mode: ${config.linuxRunnerMode} (fallback: ${config.enableSandboxFallback})`);
 });
